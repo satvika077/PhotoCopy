@@ -89,7 +89,7 @@ function shutdown(signal) {
     logger.info('HTTP server closed');
     process.exit(0);
   });
-  // Force-exit after 5 s if connections don't drain
+
   setTimeout(() => process.exit(1), 5000).unref();
 }
 
