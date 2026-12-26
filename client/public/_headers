@@ -1,0 +1,17 @@
+/*
+  # Allow the Google OAuth popup to communicate back to this window.
+  # Without this header the browser (Chrome 83+) severs the opener↔popup
+  # link when the popup's document ships COOP: same-origin, causing the
+  # Firebase signInWithPopup flow to fail silently.
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+
+  # COEP must be left as unsafe-none; setting it to require-corp would break
+  # third-party scripts (Razorpay, Leaflet tiles, etc.).
+  Cross-Origin-Embedder-Policy: unsafe-none
+
+  # Restrict referrer info sent to third-party OAuth endpoints.
+  Referrer-Policy: strict-origin-when-cross-origin
+
+  # Basic security hardening
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN

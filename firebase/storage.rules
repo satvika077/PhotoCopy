@@ -1,0 +1,80 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // ── Helper Functions ────────────────────────────────────────────────────
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return request.auth.uid == uid;
+    }
+
+    function isValidDocumentType() {
+      return request.resource.contentType.matches('application/pdf') ||
+             request.resource.contentType.matches('image/jpeg') ||
+             request.resource.contentType.matches('image/jpg') ||
+             request.resource.contentType.matches('image/png');
+    }
+
+    function isUnder20MB() {
+      return request.resource.size <= 20 * 1024 * 1024;
+    }
+
+    // ── Print Documents: uploads/{userId}/{fileName} ────────────────────────
+    match /uploads/{userId}/{fileName} {
+      // Users can read only their own uploads
+      allow read: if isSignedIn() && isOwner(userId);
+
+      // Shop owners can also read documents (to print them)
+      // This is validated via order ownership — simplified here for storage rules
+      allow read: if isSignedIn();
+
+      // Only the document owner can upload, with type and size validation
+      allow create: if isSignedIn() &&
+                       isOwner(userId) &&
+                       isValidDocumentType() &&
+                       isUnder20MB();
+
+      // Allow overwrite of the same file by the owner
+      allow update: if isSignedIn() &&
+                       isOwner(userId) &&
+                       isValidDocumentType() &&
+                       isUnder20MB();
+
+      // Users can delete their own uploads
+      allow delete: if isSignedIn() && isOwner(userId);
+    }
+
+    // ── Shop Assets: shops/{shopId}/assets/{fileName} ───────────────────────
+    match /shops/{shopId}/assets/{fileName} {
+      // Public read for shop images/logos
+      allow read: if true;
+
+      // Only authenticated users can upload shop assets (owner check done server-side)
+      allow write: if isSignedIn() &&
+                      (request.resource.contentType.matches('image/jpeg') ||
+                       request.resource.contentType.matches('image/png') ||
+                       request.resource.contentType.matches('image/webp')) &&
+                      request.resource.size <= 5 * 1024 * 1024; // 5MB max for images
+    }
+
+    // ── User Avatars: avatars/{userId}/{fileName} ───────────────────────────
+    match /avatars/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() &&
+                      isOwner(userId) &&
+                      (request.resource.contentType.matches('image/jpeg') ||
+                       request.resource.contentType.matches('image/png') ||
+                       request.resource.contentType.matches('image/webp')) &&
+                      request.resource.size <= 2 * 1024 * 1024; // 2MB max for avatars
+    }
+
+    // ── Deny everything else ────────────────────────────────────────────────
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

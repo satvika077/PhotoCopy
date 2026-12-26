@@ -1,0 +1,163 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helper Functions ────────────────────────────────────────────────────
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Safe role check: only call this when you KNOW the user doc exists.
+    // Never call from a read rule on the users collection itself (circular).
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isCustomer() {
+      return isSignedIn() && getUserRole() == 'customer';
+    }
+
+    function isShopOwner() {
+      return isSignedIn() && getUserRole() == 'shop_owner';
+    }
+
+    function isShopOwnerOf(shopId) {
+      return isShopOwner() &&
+        get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId == request.auth.uid;
+    }
+
+    // ── Users Collection ────────────────────────────────────────────────────
+    match /users/{userId} {
+      // A user can always read their own profile document.
+      // This must NOT call getUserRole() — that would be a circular self-read.
+      // The second branch lets any signed-in user read shop owner profiles
+      // (needed for shop discovery), but only when the document actually exists
+      // and its role field equals 'shop_owner'.
+      allow read: if isOwner(userId) ||
+                     (isSignedIn() &&
+                      resource != null &&
+                      resource.data.role == 'shop_owner');
+
+      // Client writes the initial profile document directly after Firebase Auth
+      // creates the account. The backend also calls this via Admin SDK.
+      // Required fields are validated here.
+      allow create: if isOwner(userId) &&
+                       request.resource.data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+                       request.resource.data.role in ['customer', 'shop_owner'] &&
+                       request.resource.data.uid == userId;
+
+      // Users can update only their own non-sensitive fields.
+      // role and email are immutable after creation.
+      allow update: if isOwner(userId) &&
+                       request.resource.data.uid    == resource.data.uid &&
+                       request.resource.data.role   == resource.data.role &&
+                       request.resource.data.email  == resource.data.email;
+
+      allow delete: if false;
+    }
+
+    // ── Shops Collection ────────────────────────────────────────────────────
+    match /shops/{shopId} {
+      // Public read — shop discovery works without signing in
+      allow read: if true;
+
+      // Only shop owners can create; document must carry their uid as ownerId
+      allow create: if isShopOwner() &&
+                       request.resource.data.ownerId == request.auth.uid &&
+                       request.resource.data.keys().hasAll(['name', 'ownerId', 'createdAt']);
+
+      // Only the shop's owner can update; ownership is non-transferable
+      allow update: if isSignedIn() &&
+                       resource.data.ownerId == request.auth.uid &&
+                       request.resource.data.ownerId == resource.data.ownerId;
+
+      allow delete: if false;
+    }
+
+    // ── Pricing Collection ──────────────────────────────────────────────────
+    match /pricing/{shopId} {
+      // Public read — customers need pricing to calculate costs before login
+      allow read: if true;
+
+      // Only the owning shop's owner can write pricing
+      allow write: if isSignedIn() &&
+                      get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId
+                        == request.auth.uid;
+    }
+
+    // ── Orders Collection ───────────────────────────────────────────────────
+    match /orders/{orderId} {
+      allow read: if isSignedIn() && (
+        resource.data.customerId == request.auth.uid ||
+        isShopOwnerOf(resource.data.shopId)
+      );
+
+      allow create: if isCustomer() &&
+                       request.resource.data.customerId == request.auth.uid &&
+                       request.resource.data.keys().hasAll([
+                         'shopId', 'fileUrl', 'printConfig', 'totalAmount',
+                         'status', 'createdAt', 'customerId'
+                       ]) &&
+                       request.resource.data.status == 'order_placed' &&
+                       request.resource.data.paymentStatus == 'pending';
+
+      allow update: if isSignedIn() && (
+        (
+          resource.data.customerId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['paymentStatus', 'paymentId', 'razorpayOrderId', 'updatedAt',
+                      'status', 'statusHistory', 'paymentFailureReason'])
+        ) ||
+        (
+          isShopOwnerOf(resource.data.shopId) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'statusHistory', 'updatedAt'])
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // ── Notifications Collection ────────────────────────────────────────────
+    match /notifications/{notifId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       resource.data.userId == request.auth.uid &&
+                       request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['read']);
+
+      // Only server (Admin SDK) creates notifications
+      allow create: if false;
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // ── Reviews Collection ──────────────────────────────────────────────────
+    match /reviews/{reviewId} {
+      allow read: if true;
+
+      allow create: if isCustomer() &&
+                       request.resource.data.customerId == request.auth.uid &&
+                       request.resource.data.keys().hasAll(['shopId', 'rating', 'customerId', 'createdAt']) &&
+                       request.resource.data.rating >= 1 &&
+                       request.resource.data.rating <= 5;
+
+      allow update: if isSignedIn() &&
+                       resource.data.customerId == request.auth.uid &&
+                       request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['rating', 'comment', 'updatedAt']);
+
+      allow delete: if isSignedIn() && resource.data.customerId == request.auth.uid;
+    }
+
+    // ── Deny everything else ────────────────────────────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

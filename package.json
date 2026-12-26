@@ -1,0 +1,19 @@
+{
+  "name": "quickprint",
+  "version": "1.0.0",
+  "description": "QuickPrint monorepo — client + server",
+  "private": true,
+  "scripts": {
+    "client": "npm run dev --prefix client",
+    "server": "npm run dev --prefix server",
+    "install:all": "npm install --prefix client && npm install --prefix server && npm install --prefix firebase",
+    "build": "npm run build --prefix client"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.121.0"
+  }
+}
